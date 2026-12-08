@@ -47,6 +47,9 @@ typedef const uint8_t* fm_addr;
 #define FM_MAX_LAYERS 4
 #define FM_MAX_JOINT_NAME 48
 
+#define FM_MAX_INPUTS 8
+#define FM_MAX_FIELDS 4
+
 enum fm_status {
     FM_OK = 0,
     FM_ERR_MAGIC = 1,
@@ -55,6 +58,54 @@ enum fm_status {
     FM_ERR_TENSOR = 4,
     FM_ERR_SIZE = 5
 };
+
+typedef enum {
+    FM_IN_SENSOR = 0,
+    FM_IN_JOINT = 1,
+    FM_IN_LAST_ACTION = 2,
+    FM_IN_CLOCK = 3,
+    FM_IN_ROOT = 4,
+    FM_IN_REFERENCE = 5,
+    FM_IN_OFFBOARD = 6
+} fm_input_kind;
+
+typedef enum {
+    FM_FIELD_ANGLE = 0,
+    FM_FIELD_SPEED = 1,
+    FM_FIELD_GRAVITY = 2,
+    FM_FIELD_LIN_VEL = 3,
+    FM_FIELD_ANG_VEL = 4,
+    FM_FIELD_HEIGHT = 5,
+    FM_FIELD_PHASE = 6,
+    FM_FIELD_HEADING = 7,
+    FM_FIELD_POSITION = 8,
+    FM_FIELD_CLIP = 9,
+    FM_FIELD_OTHER = 10
+} fm_field;
+
+typedef enum {
+    FM_OUT_TARGET = 0,
+    FM_OUT_REFERENCE_TARGET = 1,
+    FM_OUT_FOLLOW = 2,
+    FM_OUT_MOTOR = 3,
+    FM_OUT_TORQUE = 4
+} fm_output_kind;
+
+typedef struct {
+    uint8_t kind;
+    uint8_t count;
+    uint8_t field_count;
+    uint8_t fields[FM_MAX_FIELDS];
+    float scales[FM_MAX_FIELDS];
+    float period_s;
+    uint16_t measured_at;
+} fm_input;
+
+typedef struct {
+    uint8_t kind;
+    float range_rad;
+    float centre_rad;
+} fm_output_spec;
 
 typedef struct {
     fm_addr weight;
@@ -69,7 +120,6 @@ typedef struct {
     uint32_t data;
     fm_layer layers[FM_MAX_LAYERS];
     uint8_t layer_count;
-    fm_addr action_scale;
     fm_addr clip;
     uint32_t clip_frames;
     uint16_t obs_dim;
@@ -78,13 +128,16 @@ typedef struct {
     float start_phase;
     float clip_rate_hz;
     uint8_t clip_loop;
-    uint32_t joint_order_at;
-    uint32_t joint_order_len;
-    uint32_t clip_driven_mask;
-    float joint_angle[FM_MAX_ACT];
-    float joint_velocity[FM_MAX_ACT];
-    float gravity[3];
-    float gyro[3];
+    uint8_t history;
+    uint16_t width;
+    uint16_t measured_count;
+    uint8_t input_count;
+    fm_input inputs[FM_MAX_INPUTS];
+    fm_output_spec outputs[FM_MAX_ACT];
+    uint32_t outputs_at;
+    float measured[FM_MAX_OBS];
+    float stacked[FM_MAX_OBS];
+    float action[FM_MAX_ACT];
     float target[FM_MAX_ACT];
     uint32_t last_step_ms;
     uint8_t stepped;
@@ -92,6 +145,10 @@ typedef struct {
 
 int fm_load(fm_policy* policy, fm_addr data, uint32_t size);
 int fm_step(fm_policy* policy, uint32_t now_ms);
+void fm_set_input(fm_policy* policy, uint16_t index, float value);
+void fm_set_joint(fm_policy* policy, uint16_t joint, float angle, float speed);
+void fm_set_root(fm_policy* policy, const float* gravity, const float* angular);
+float fm_output(const fm_policy* policy, uint16_t index);
 uint16_t fm_joint_name(const fm_policy* policy, uint16_t index, char* out, uint16_t capacity);
 float fm_reference(const fm_policy* policy, uint32_t frame, uint16_t joint);
 

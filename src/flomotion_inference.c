@@ -1,5 +1,6 @@
 #include "flomotion_inference.h"
 #include "fm_header.h"
+#include "fm_schema.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +9,8 @@
 #define FM_LENGTH_BYTES 4u
 #define FM_LAYER_NAME_CAPACITY 24
 #define FM_NO_LAYER (-1)
+#define FM_SCHEMA_VERSION '2'
+#define FM_AXES 3
 
 static fm_addr fm_tensor_data(const fm_policy* policy, const fm_tensor_info* tensor) {
     return policy->base + policy->data + tensor->begin;
@@ -58,69 +61,88 @@ static int fm_read_header(fm_policy* policy, fm_addr data, uint32_t size) {
     policy->data = policy->header_end;
     if (!fm_find(policy, "\"format\":\"flomotion-policy\"", FM_PREFIX)) return FM_ERR_MAGIC;
     uint32_t schema = fm_string(policy, "schema");
-    if (!schema || fm_at(policy, schema) != '1') return FM_ERR_SCHEMA;
-    uint32_t layout = fm_string(policy, "obs_layout");
-    if (!layout || fm_at(policy, layout) != 'o') return FM_ERR_LAYOUT;
+    if (!schema || fm_at(policy, schema) != FM_SCHEMA_VERSION) return FM_ERR_SCHEMA;
     return FM_OK;
 }
 
-static int fm_load_tensors(fm_policy* policy) {
-    int status = fm_load_layers(policy);
-    if (status != FM_OK) return status;
-    fm_tensor_info scale, clip;
-    if (!fm_tensor(policy, "action_scale", &scale)) return FM_ERR_TENSOR;
-    policy->action_scale = fm_tensor_data(policy, &scale);
-    if (!fm_tensor(policy, "clip", &clip) || clip.rank != 2 || clip.shape[1] != policy->act_dim) return FM_ERR_TENSOR;
+static int fm_load_clip(fm_policy* policy) {
+    fm_tensor_info clip;
+    if (!fm_tensor(policy, "clip", &clip)) return FM_OK;
+    if (clip.rank != 2 || clip.shape[1] != policy->act_dim) return FM_ERR_TENSOR;
     policy->clip = fm_tensor_data(policy, &clip);
     policy->clip_frames = clip.shape[0];
     return FM_OK;
 }
 
-static void fm_load_timing(fm_policy* policy) {
-    policy->control_dt = fm_decimal(policy, fm_string(policy, "control_dt"));
-    policy->start_phase = fm_decimal(policy, fm_string(policy, "start_phase"));
-    policy->clip_rate_hz = fm_decimal(policy, fm_string(policy, "clip_rate_hz"));
-    uint32_t loop = fm_string(policy, "clip_loop");
-    policy->clip_loop = loop ? (fm_at(policy, loop) == '1') : 1;
+static int fm_load_history(fm_policy* policy) {
+    uint32_t history = fm_string(policy, "history");
+    policy->history = history ? (uint8_t)fm_decimal(policy, history) : 1;
+    if (policy->history == 0 || policy->obs_dim % policy->history) return FM_ERR_SIZE;
+    policy->width = policy->obs_dim / policy->history;
+    return FM_OK;
 }
 
-static void fm_load_joints(fm_policy* policy) {
-    policy->joint_order_at = fm_string(policy, "joint_order");
-    uint32_t end = policy->joint_order_at;
-    while (fm_at(policy, end) != '"') end++;
-    policy->joint_order_len = end - policy->joint_order_at;
-    uint32_t list = fm_string(policy, "clip_driven");
-    policy->clip_driven_mask = 0;
-    if (!list || fm_at(policy, list) == '"') return;
-    uint32_t name = policy->joint_order_at;
-    for (uint16_t joint = 0; joint < policy->act_dim; joint++) {
-        uint32_t name_end = fm_name_end(policy, name);
-        if (fm_list_contains(policy, list, name, name_end)) policy->clip_driven_mask |= (1u << joint);
-        name = name_end + 1;
-    }
+static void fm_load_timing(fm_policy* policy) {
+    policy->control_dt = fm_decimal(policy, fm_string(policy, "control_dt"));
+    uint32_t start = fm_string(policy, "start_phase");
+    policy->start_phase = start ? fm_decimal(policy, start) : 0.0f;
+    uint32_t rate = fm_string(policy, "clip_rate_hz");
+    policy->clip_rate_hz = rate ? fm_decimal(policy, rate) : 1.0f;
+    uint32_t loop = fm_string(policy, "clip_loop");
+    policy->clip_loop = loop ? (fm_at(policy, loop) == '1') : 1;
 }
 
 int fm_load(fm_policy* policy, fm_addr data, uint32_t size) {
     memset(policy, 0, sizeof(*policy));
     policy->base = data;
     int status = fm_read_header(policy, data, size);
-    if (status == FM_OK) status = fm_load_tensors(policy);
+    if (status == FM_OK) status = fm_load_layers(policy);
+    if (status == FM_OK) status = fm_load_clip(policy);
+    if (status == FM_OK) status = fm_load_history(policy);
+    if (status == FM_OK) status = fm_parse_inputs(policy, fm_string(policy, "inputs"));
+    if (status == FM_OK) status = fm_parse_outputs(policy, fm_string(policy, "outputs"));
     if (status != FM_OK) return status;
     fm_load_timing(policy);
-    fm_load_joints(policy);
     return FM_OK;
 }
 
-uint16_t fm_joint_name(const fm_policy* policy, uint16_t index, char* out, uint16_t capacity) {
-    uint32_t name = policy->joint_order_at;
-    for (uint16_t skipped = 0; skipped < index; skipped++) {
-        name = fm_name_end(policy, name);
-        if (fm_at(policy, name) == '"') { out[0] = 0; return 0; }
-        name++;
+void fm_set_input(fm_policy* policy, uint16_t index, float value) {
+    if (index < policy->measured_count) policy->measured[index] = value;
+}
+
+void fm_set_joint(fm_policy* policy, uint16_t joint, float angle, float speed) {
+    for (uint8_t index = 0; index < policy->input_count; index++) {
+        const fm_input* input = &policy->inputs[index];
+        if (input->kind != FM_IN_JOINT || input->field_count == 0) continue;
+        uint16_t slot = input->measured_at + joint * input->field_count;
+        if (slot + input->field_count > input->measured_at + input->count) continue;
+        for (uint8_t field = 0; field < input->field_count; field++) policy->measured[slot + field] = input->fields[field] == FM_FIELD_ANGLE ? angle : speed;
     }
-    uint32_t name_end = fm_name_end(policy, name);
+}
+
+void fm_set_root(fm_policy* policy, const float* gravity, const float* angular) {
+    for (uint8_t index = 0; index < policy->input_count; index++) {
+        const fm_input* input = &policy->inputs[index];
+        if (input->kind != FM_IN_ROOT) continue;
+        uint16_t slot = input->measured_at;
+        for (uint8_t field = 0; field < input->field_count; field++) {
+            uint8_t width = input->fields[field] == FM_FIELD_HEIGHT ? 1 : FM_AXES;
+            const float* source = input->fields[field] == FM_FIELD_GRAVITY ? gravity : (input->fields[field] == FM_FIELD_ANG_VEL ? angular : 0);
+            for (uint8_t axis = 0; axis < width; axis++) policy->measured[slot + axis] = source ? source[axis] : 0.0f;
+            slot += width;
+        }
+    }
+}
+
+float fm_output(const fm_policy* policy, uint16_t index) {
+    return index < policy->act_dim ? policy->action[index] : 0.0f;
+}
+
+uint16_t fm_joint_name(const fm_policy* policy, uint16_t index, char* out, uint16_t capacity) {
+    uint32_t name_end = 0;
+    uint32_t name = fm_output_name(policy, index, &name_end);
     uint16_t length = 0;
-    while (length + 1 < capacity && name + length < name_end) {
+    while (name && length + 1 < capacity && name + length < name_end) {
         out[length] = (char)fm_at(policy, name + length);
         length++;
     }

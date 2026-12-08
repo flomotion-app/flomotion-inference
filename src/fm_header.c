@@ -79,20 +79,3 @@ uint32_t fm_name_end(const fm_policy* policy, uint32_t cursor) {
     while (fm_at(policy, cursor) != ',' && fm_at(policy, cursor) != '"') cursor++;
     return cursor;
 }
-
-static int fm_same_name(const fm_policy* policy, uint32_t candidate, uint32_t name, uint32_t name_end) {
-    uint32_t matched = 0;
-    while (name + matched < name_end && fm_at(policy, candidate + matched) == fm_at(policy, name + matched)) matched++;
-    uint8_t after = fm_at(policy, candidate + matched);
-    return name + matched == name_end && (after == ',' || after == '"');
-}
-
-int fm_list_contains(const fm_policy* policy, uint32_t list, uint32_t name, uint32_t name_end) {
-    uint32_t candidate = list;
-    while (!fm_same_name(policy, candidate, name, name_end)) {
-        candidate = fm_name_end(policy, candidate);
-        if (fm_at(policy, candidate) == '"') return 0;
-        candidate++;
-    }
-    return 1;
-}

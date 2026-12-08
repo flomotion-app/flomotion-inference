@@ -23,7 +23,6 @@ float fm_decimal(const fm_policy* policy, uint32_t cursor);
 uint32_t fm_string(const fm_policy* policy, const char* key);
 int fm_tensor(const fm_policy* policy, const char* name, fm_tensor_info* tensor);
 uint32_t fm_name_end(const fm_policy* policy, uint32_t cursor);
-int fm_list_contains(const fm_policy* policy, uint32_t list, uint32_t name, uint32_t name_end);
 
 #ifdef __cplusplus
 }

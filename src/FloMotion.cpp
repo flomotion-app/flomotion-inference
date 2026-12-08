@@ -36,18 +36,13 @@ bool Policy::load() {
 }
 
 void Policy::setJoint(uint16_t index, float angleRad, float velocityRadS) {
-    if (index >= FM_MAX_ACT) return;
-    _policy.joint_angle[index] = angleRad;
-    _policy.joint_velocity[index] = velocityRadS;
+    fm_set_joint(&_policy, index, angleRad, velocityRadS);
 }
 
 void Policy::setImu(float gravityX, float gravityY, float gravityZ, float gyroX, float gyroY, float gyroZ) {
-    _policy.gravity[0] = gravityX;
-    _policy.gravity[1] = gravityY;
-    _policy.gravity[2] = gravityZ;
-    _policy.gyro[0] = gyroX;
-    _policy.gyro[1] = gyroY;
-    _policy.gyro[2] = gyroZ;
+    const float gravity[3] = { gravityX, gravityY, gravityZ };
+    const float gyro[3] = { gyroX, gyroY, gyroZ };
+    fm_set_root(&_policy, gravity, gyro);
 }
 
 void Policy::setImuRaw(int16_t accelX, int16_t accelY, int16_t accelZ, int16_t gyroX, int16_t gyroY, int16_t gyroZ, float accelLsbPerG, float gyroLsbPerDps) {
