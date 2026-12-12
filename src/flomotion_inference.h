@@ -28,6 +28,9 @@ typedef uint32_t fm_addr;
 #ifndef FM_MAX_ACT
 #define FM_MAX_ACT 16
 #endif
+#ifndef FM_MAX_CELL
+#define FM_MAX_CELL 32
+#endif
 #else
 typedef const uint8_t* fm_addr;
 #define FM_RD8(a) (*(const uint8_t*)(a))
@@ -42,6 +45,9 @@ typedef const uint8_t* fm_addr;
 #ifndef FM_MAX_ACT
 #define FM_MAX_ACT 64
 #endif
+#ifndef FM_MAX_CELL
+#define FM_MAX_CELL 512
+#endif
 #endif
 
 #define FM_MAX_LAYERS 4
@@ -49,6 +55,7 @@ typedef const uint8_t* fm_addr;
 
 #define FM_MAX_INPUTS 8
 #define FM_MAX_FIELDS 4
+#define FM_MAX_MEMORY 8
 
 enum fm_status {
     FM_OK = 0,
@@ -66,8 +73,14 @@ typedef enum {
     FM_IN_CLOCK = 3,
     FM_IN_ROOT = 4,
     FM_IN_REFERENCE = 5,
-    FM_IN_OFFBOARD = 6
+    FM_IN_OFFBOARD = 6,
+    FM_IN_MEMORY = 7
 } fm_input_kind;
+
+typedef enum {
+    FM_LAYER_DENSE = 0,
+    FM_LAYER_GRU = 1
+} fm_layer_kind;
 
 typedef enum {
     FM_FIELD_ANGLE = 0,
@@ -110,8 +123,11 @@ typedef struct {
 typedef struct {
     fm_addr weight;
     fm_addr bias;
+    fm_addr carry_weight;
+    fm_addr carry_bias;
     uint16_t in;
     uint16_t out;
+    uint8_t kind;
 } fm_layer;
 
 typedef struct {
@@ -124,6 +140,7 @@ typedef struct {
     uint32_t clip_frames;
     uint16_t obs_dim;
     uint16_t act_dim;
+    uint8_t memory_slots;
     float control_dt;
     float start_phase;
     float clip_rate_hz;
@@ -139,6 +156,8 @@ typedef struct {
     float stacked[FM_MAX_OBS];
     float action[FM_MAX_ACT];
     float target[FM_MAX_ACT];
+    float memory[FM_MAX_MEMORY];
+    float carried[FM_MAX_CELL];
     uint32_t last_step_ms;
     uint8_t stepped;
 } fm_policy;

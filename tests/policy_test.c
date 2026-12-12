@@ -83,5 +83,5 @@ static int run(const char* folder, const char* name, fm_check check) {
 
 int main(int argc, char** argv) {
     const char* folder = argc > 1 ? argv[1] : "tests";
-    return run(folder, "task", check_task) | run(folder, "mimic", check_mimic);
+    return run(folder, "task", check_task) | run(folder, "mimic", check_mimic) | run(folder, "memory", check_task);
 }

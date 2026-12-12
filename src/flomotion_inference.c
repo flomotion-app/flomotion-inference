@@ -10,17 +10,40 @@
 #define FM_LAYER_NAME_CAPACITY 24
 #define FM_NO_LAYER (-1)
 #define FM_SCHEMA_VERSION '2'
+#define FM_MEMORY_SCHEMA_VERSION '3'
+#define FM_GRU_GATES 3
 #define FM_AXES 3
 
 static fm_addr fm_tensor_data(const fm_policy* policy, const fm_tensor_info* tensor) {
     return policy->base + policy->data + tensor->begin;
 }
 
+static int fm_load_cell(fm_policy* policy, uint8_t index) {
+    static const char* const parts[] = { "weight_ih", "bias_ih", "weight_hh", "bias_hh" };
+    char name[FM_LAYER_NAME_CAPACITY];
+    fm_tensor_info found[4];
+    for (uint8_t part = 0; part < 4; part++) {
+        sprintf(name, "layer.%u.%s", (unsigned)index, parts[part]);
+        if (!fm_tensor(policy, name, &found[part])) return part == 0 ? FM_NO_LAYER : FM_ERR_TENSOR;
+    }
+    if (found[0].rank != 2 || found[2].rank != 2 || found[0].shape[0] != found[2].shape[0]) return FM_ERR_TENSOR;
+    fm_layer* layer = &policy->layers[index];
+    layer->kind = FM_LAYER_GRU;
+    layer->out = (uint16_t)found[2].shape[1];
+    layer->in = (uint16_t)found[0].shape[1];
+    if (found[0].shape[0] != (uint32_t)FM_GRU_GATES * layer->out || layer->out > FM_MAX_CELL) return FM_ERR_SIZE;
+    layer->weight = fm_tensor_data(policy, &found[0]);
+    layer->bias = fm_tensor_data(policy, &found[1]);
+    layer->carry_weight = fm_tensor_data(policy, &found[2]);
+    layer->carry_bias = fm_tensor_data(policy, &found[3]);
+    return FM_OK;
+}
+
 static int fm_load_layer(fm_policy* policy, uint8_t index) {
     char name[FM_LAYER_NAME_CAPACITY];
     fm_tensor_info weight, bias;
     sprintf(name, "layer.%u.weight", (unsigned)index);
-    if (!fm_tensor(policy, name, &weight)) return FM_NO_LAYER;
+    if (!fm_tensor(policy, name, &weight)) return fm_load_cell(policy, index);
     sprintf(name, "layer.%u.bias", (unsigned)index);
     if (!fm_tensor(policy, name, &bias) || weight.rank != 2) return FM_ERR_TENSOR;
     fm_layer* layer = &policy->layers[index];
@@ -61,7 +84,9 @@ static int fm_read_header(fm_policy* policy, fm_addr data, uint32_t size) {
     policy->data = policy->header_end;
     if (!fm_find(policy, "\"format\":\"flomotion-policy\"", FM_PREFIX)) return FM_ERR_MAGIC;
     uint32_t schema = fm_string(policy, "schema");
-    if (!schema || fm_at(policy, schema) != FM_SCHEMA_VERSION) return FM_ERR_SCHEMA;
+    if (!schema) return FM_ERR_SCHEMA;
+    uint8_t version = fm_at(policy, schema);
+    if (version != FM_SCHEMA_VERSION && version != FM_MEMORY_SCHEMA_VERSION) return FM_ERR_SCHEMA;
     return FM_OK;
 }
 
@@ -97,9 +122,9 @@ int fm_load(fm_policy* policy, fm_addr data, uint32_t size) {
     policy->base = data;
     int status = fm_read_header(policy, data, size);
     if (status == FM_OK) status = fm_load_layers(policy);
-    if (status == FM_OK) status = fm_load_clip(policy);
     if (status == FM_OK) status = fm_load_history(policy);
     if (status == FM_OK) status = fm_parse_inputs(policy, fm_string(policy, "inputs"));
+    if (status == FM_OK) status = fm_load_clip(policy);
     if (status == FM_OK) status = fm_parse_outputs(policy, fm_string(policy, "outputs"));
     if (status != FM_OK) return status;
     fm_load_timing(policy);

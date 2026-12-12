@@ -14,7 +14,7 @@ typedef struct {
 
 static const fm_word FM_INPUT_KINDS[] = {
     { "sensor", FM_IN_SENSOR }, { "joint", FM_IN_JOINT }, { "lastAction", FM_IN_LAST_ACTION }, { "clock", FM_IN_CLOCK },
-    { "root", FM_IN_ROOT }, { "reference", FM_IN_REFERENCE },
+    { "root", FM_IN_ROOT }, { "reference", FM_IN_REFERENCE }, { "memory", FM_IN_MEMORY },
 };
 static const fm_word FM_FIELDS[] = {
     { "angle", FM_FIELD_ANGLE }, { "speed", FM_FIELD_SPEED }, { "gravity", FM_FIELD_GRAVITY }, { "linVel", FM_FIELD_LIN_VEL },
@@ -99,9 +99,12 @@ int fm_parse_inputs(fm_policy* policy, uint32_t cursor) {
         memset(input, 0, sizeof(*input));
         cursor = fm_input_entry(policy, cursor, input);
         input->measured_at = policy->measured_count;
+        if (input->kind == FM_IN_MEMORY) policy->memory_slots = input->count;
         policy->measured_count += fm_measured_width(input);
         if (fm_at(policy, cursor) == ',') cursor++;
     }
+    if (policy->memory_slots > FM_MAX_MEMORY || policy->memory_slots >= policy->act_dim) return FM_ERR_SIZE;
+    policy->act_dim -= policy->memory_slots;
     return policy->measured_count <= FM_MAX_OBS ? FM_OK : FM_ERR_SIZE;
 }
 

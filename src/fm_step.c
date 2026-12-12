@@ -11,6 +11,7 @@
 #define FM_SAMPLE_BYTES 2u
 #define FM_AXES 3
 #define FM_PAIR 2
+#define FM_GRU_GATES 3
 
 typedef enum {
     FM_TANH,
@@ -79,6 +80,9 @@ static uint16_t fm_input_values(const fm_policy* policy, const fm_input* input, 
         case FM_IN_LAST_ACTION:
             memcpy(out, policy->action, sizeof(float) * input->count);
             return input->count;
+        case FM_IN_MEMORY:
+            memcpy(out, policy->memory, sizeof(float) * input->count);
+            return input->count;
         case FM_IN_CLOCK:
             return fm_pair(out, FM_TWO_PI * ((float)now_ms / FM_MS_PER_S) / input->period_s);
         case FM_IN_REFERENCE:
@@ -119,17 +123,48 @@ static void fm_dense(const fm_layer* layer, const float* input, float* output, f
     }
 }
 
-static void fm_forward(const fm_policy* policy, float* values, float* scratch) {
+static float fm_row(fm_addr weight, fm_addr bias, uint32_t row, uint16_t columns, const float* input) {
+    float sum = FM_RDF(bias + row * FM_FLOAT_BYTES);
+    fm_addr weights = weight + row * columns * FM_FLOAT_BYTES;
+    for (uint16_t column = 0; column < columns; column++) sum += FM_RDF(weights + column * FM_FLOAT_BYTES) * input[column];
+    return sum;
+}
+
+static float fm_sigmoid(float value) {
+    return 1.0f / (1.0f + expf(-value));
+}
+
+static void fm_remember(const fm_layer* layer, const float* input, float* carried, float* output) {
+    uint16_t units = layer->out;
+    for (uint16_t unit = 0; unit < units; unit++) {
+        float gates[FM_GRU_GATES], kept[FM_GRU_GATES];
+        for (uint8_t gate = 0; gate < FM_GRU_GATES; gate++) {
+            uint32_t row = (uint32_t)gate * units + unit;
+            gates[gate] = fm_row(layer->weight, layer->bias, row, layer->in, input);
+            kept[gate] = fm_row(layer->carry_weight, layer->carry_bias, row, units, carried);
+        }
+        float reset = fm_sigmoid(gates[0] + kept[0]);
+        float update = fm_sigmoid(gates[1] + kept[1]);
+        float candidate = tanhf(gates[2] + reset * kept[2]);
+        output[unit] = (1.0f - update) * candidate + update * carried[unit];
+    }
+    memcpy(carried, output, sizeof(float) * units);
+}
+
+static void fm_forward(fm_policy* policy, float* values, float* scratch) {
     float* input = values;
     float* output = scratch;
     for (uint8_t depth = 0; depth < policy->layer_count; depth++) {
+        const fm_layer* layer = &policy->layers[depth];
         fm_activation activation = depth + 1 == policy->layer_count ? FM_LINEAR : FM_TANH;
-        fm_dense(&policy->layers[depth], input, output, activation);
+        if (layer->kind == FM_LAYER_GRU) fm_remember(layer, input, policy->carried, output);
+        else fm_dense(layer, input, output, activation);
         float* previous = input;
         input = output;
         output = previous;
     }
-    if (input != values) memcpy(values, input, sizeof(float) * policy->act_dim);
+    uint16_t width = policy->act_dim + policy->memory_slots;
+    if (input != values) memcpy(values, input, sizeof(float) * width);
 }
 
 static float fm_clamp_unit(float value) {
@@ -152,6 +187,7 @@ static void fm_act(fm_policy* policy, const float* values, uint32_t now_ms) {
         policy->action[index] = action;
         policy->target[index] = fm_target(policy, index, action, frame);
     }
+    for (uint8_t slot = 0; slot < policy->memory_slots; slot++) policy->memory[slot] = fm_clamp_unit(values[policy->act_dim + slot]);
 }
 
 static int fm_due(const fm_policy* policy, uint32_t now_ms) {

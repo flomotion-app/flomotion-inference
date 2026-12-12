@@ -1,8 +1,8 @@
 # FloMotion
 
 Runs a FloMotion control policy on a microcontroller. The policy is a `flomotion-policy` model file
-(safetensors with our metadata schema, version 2) written to a fixed place in flash; the library validates it,
-reads the weights in place, builds the observation from the model's own input list, evaluates the MLP and
+(safetensors with our metadata schema, version 2, or 3 for a model with memory) written to a fixed place in flash; the library validates it,
+reads the weights in place, builds the observation from the model's own input list, evaluates the network (an MLP, with a GRU layer and memory slots when the model has them) and
 returns one value per output. It does no I/O of its own.
 
 Every model, whether it follows a clip or was trained on a task, is the same description: a list of inputs,
